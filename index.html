@@ -552,7 +552,29 @@ const humanos=()=>Object.values(P).filter(p=>!p.bot);
 const hostId=()=>humanos().sort((a,b)=>a.at-b.at||(a.id<b.id?-1:1))[0]?.id;
 const souHost=()=>hostId()==uid;
 
-const gravar=(key,value)=>sb.from("kv").upsert({key,value}).then(({error})=>{if(error)console.error(error)});
+function setStatusPill(estado,texto){
+  if(!$status)return;
+  const cor=estado==="ok"?"var(--ac)":estado==="warn"?"var(--ouro)":"var(--bad)";
+  const sombra=estado==="ok"?"0 0 8px var(--ac)":"none";
+  $status.innerHTML=`<span class="dot" style="background:${cor};box-shadow:${sombra}"></span><span>${esc(texto)}</span>`;
+}
+
+async function gravar(key,value,tentativa=1){
+  if(!sb)return;
+  const {error}=await sb.from("kv").upsert({key,value});
+  if(error){
+    console.error("Erro ao gravar",key,error);
+    if(tentativa<3){
+      setStatusPill("warn","Reconectando…");
+      await new Promise(r=>setTimeout(r,400*tentativa));
+      return gravar(key,value,tentativa+1);
+    }
+    setStatusPill("err","Falha na rede");
+  }else{
+    setStatusPill("ok","Online");
+  }
+}
+
 const salvar=()=>{
   S.rev=(S.rev||0)+1;
   if(S.rem!=null){
@@ -605,54 +627,132 @@ function falha(e){
   • Invalid API key → confira a URL e a chave anon.</div>`;
 }
 
+let canalAtual=null,reconectandoCanal=false,puxandoAgora=false;
+
+function aplicarLinhaKv(row){
+  if(!row||!row.key)return;
+  const k=row.key;
+  let v=row.value;
+  if(typeof v==="string"){try{v=JSON.parse(v)}catch(e){return}}
+  if(!v||typeof v!=="object")return;
+  if(k=="state"){
+    const fasesValidas=["lobby","auction","draft","draw","tactics","match"];
+    if(!fasesValidas.includes(v.phase))return;
+    const oldSeed=S?.seed;
+    if(!(S&&souHost()&&(v.rev||0)<(S.rev||0)))S=v;
+    if(S&&S.seed!==oldSeed){B={};slotSelecionado=null}
+    sincronizarRelogioLocal();
+  }
+  else if(k.startsWith("player:")&&v.id)P[v.id]=v;
+  else if(k.startsWith("bid:")&&v.id)B[v.id]=v;
+}
+
 async function puxarTudo(){
-  const {data,error}=await sb.from("kv").select("*");
-  if(error)return;
-  const oldSeed=S?.seed;
-  data.forEach(row=>{
-    const k=row.key,v=row.value;
-    if(k=="state"){
-      if(!(S&&souHost()&&(v.rev||0)<(S.rev||0)))S=v;
+  if(!sb||puxandoAgora)return;
+  puxandoAgora=true;
+  try{
+    const {data,error}=await sb.from("kv").select("*");
+    if(error){
+      setStatusPill("warn","Reconectando…");
+      return;
     }
-    else if(k.startsWith("player:"))P[v.id]=v;
-    else if(k.startsWith("bid:"))B[v.id]=v;
-  });
-  if(S&&S.seed!==oldSeed){B={};slotSelecionado=null}
-  sincronizarRelogioLocal();
+    setStatusPill("ok","Online");
+    const oldSeed=S?.seed;
+    const novosP={},novosB={};
+    data.forEach(row=>{
+      const k=row.key;
+      let v=row.value;
+      if(typeof v==="string"){try{v=JSON.parse(v)}catch(e){return}}
+      if(!v||typeof v!=="object")return;
+      if(k=="state"){
+        const fasesValidas=["lobby","auction","draft","draw","tactics","match"];
+        if(!fasesValidas.includes(v.phase))return;
+        if(!(S&&souHost()&&(v.rev||0)<(S.rev||0)))S=v;
+      }
+      else if(k.startsWith("player:")&&v.id)novosP[v.id]=v;
+      else if(k.startsWith("bid:")&&v.id)novosB[v.id]=v;
+    });
+    if(P[uid]&&!novosP[uid]){
+      novosP[uid]=P[uid];
+      gravar("player:"+uid,P[uid]);
+    }
+    P=novosP;
+    B=novosB;
+    if(S&&S.seed!==oldSeed){B={};slotSelecionado=null}
+    sincronizarRelogioLocal();
+  }finally{
+    puxandoAgora=false;
+  }
+}
+
+function conectarCanalRealtime(){
+  if(!sb||reconectandoCanal)return;
+  reconectandoCanal=true;
+  if(canalAtual){
+    try{sb.removeChannel(canalAtual)}catch(e){}
+    canalAtual=null;
+  }
+  canalAtual=sb.channel("futlobby-"+Date.now())
+    .on("postgres_changes",{event:"*",schema:"public",table:"kv"},p=>{
+      if(p.eventType==="DELETE"&&p.old?.key){
+        const k=p.old.key;
+        if(k.startsWith("player:"))delete P[k.slice(7)];
+        else if(k.startsWith("bid:"))delete B[k.slice(4)];
+      }else if(p.new&&p.new.key){
+        aplicarLinhaKv(p.new);
+      }
+      desenhar();
+      processarAcoes();
+    })
+    .subscribe(status=>{
+      if(status==="SUBSCRIBED"){
+        reconectandoCanal=false;
+        setStatusPill("ok","Online");
+      }else if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"||status==="CLOSED"){
+        reconectandoCanal=false;
+        setStatusPill("warn","Reconectando…");
+        setTimeout(()=>{
+          puxarTudo().then(()=>{desenhar();processarAcoes()});
+          conectarCanalRealtime();
+        },2000);
+      }
+    });
+  setTimeout(()=>{reconectandoCanal=false},3000);
 }
 
 async function init(){
   try{uid=localStorage.fid||(localStorage.fid="u"+Math.random().toString(36).slice(2,9))}
   catch(e){uid="u"+Math.random().toString(36).slice(2,9)}
   if(SUPABASE_URL.startsWith("COLE")){$.textContent="Falta colar a URL e a chave do Supabase no arquivo.";return}
-  sb=createClient(SUPABASE_URL,SUPABASE_KEY);conectado=true;
+  sb=createClient(SUPABASE_URL,SUPABASE_KEY,{
+    realtime:{params:{eventsPerSecond:10}}
+  });
+  conectado=true;
   carregarFotosReais();
-
-  const aplicar=row=>{
-    const k=row.key,v=row.value;
-    if(k=="state"){
-      const oldSeed=S?.seed;
-      if(!(S&&souHost()&&(v.rev||0)<(S.rev||0)))S=v;
-      if(S&&S.seed!==oldSeed){B={};slotSelecionado=null}
-      sincronizarRelogioLocal();
-    }
-    else if(k.startsWith("player:"))P[v.id]=v;
-    else if(k.startsWith("bid:"))B[v.id]=v;
-  };
 
   const {data,error}=await sb.from("kv").select("*");
   if(error)return falha(error);
-  data.forEach(aplicar);
-  if($status)$status.innerHTML='<span class="dot"></span><span>Online</span>';
+  data.forEach(aplicarLinhaKv);
+  setStatusPill("ok","Online");
   desenhar();
   processarAcoes();
 
-  sb.channel("futlobby").on("postgres_changes",{event:"*",schema:"public",table:"kv"},p=>{
-    if(!p.new||!p.new.key)return;
-    aplicar(p.new);
+  conectarCanalRealtime();
+
+  // Sincronização contínua de segurança a cada 2s (evita quedas se o WebSocket oscilar)
+  setInterval(async()=>{
+    await puxarTudo();
     desenhar();
     processarAcoes();
-  }).subscribe();
+  },2000);
+
+  // Re-sincroniza imediatamente ao voltar para a aba ou desbloquear a tela
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden){
+      puxarTudo().then(()=>{desenhar();processarAcoes()});
+      conectarCanalRealtime();
+    }
+  });
 
   setInterval(relogio,120);
 }
@@ -1495,8 +1595,16 @@ function telaPartida(){
 
 function desenhar(){
   if(!conectado)return;
-  if(!S||S.phase=="lobby")return telaLobby();
-  ({auction:telaLeilao,draft:telaDraft,draw:telaSorteio,tactics:telaTatica,match:telaPartida})[S.phase]();
+  try{
+    if(!S||!S.phase||S.phase=="lobby")return telaLobby();
+    const fn=({auction:telaLeilao,draft:telaDraft,draw:telaSorteio,tactics:telaTatica,match:telaPartida})[S.phase];
+    if(!fn){S=null;return telaLobby();}
+    fn();
+  }catch(err){
+    console.error("Erro ao renderizar estado, voltando ao lobby:",err);
+    S=null;
+    telaLobby();
+  }
 }
 
 Object.assign(window,{
