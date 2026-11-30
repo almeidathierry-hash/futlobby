@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FutLobby</title>
+<style>
+:root{--bg:#0b1a12;--cd:#15281c;--cd2:#1b3324;--tx:#eaf5ee;--mu:#93aa9b;--ac:#2ecc71;--ouro:#f5c542;--bd:#27432f;--bad:#ff6b5b;
+  padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 50% -10%,#1d4a2e,var(--bg) 60%) fixed;color:var(--tx);font:16px/1.4 system-ui,sans-serif;padding:14px;max-width:580px;margin:auto}
+h1{font-size:1.5rem;margin:6px 0 2px;letter-spacing:-.5px}
+h2{font-size:1.05rem;margin:0 0 10px}
+.sub{color:var(--mu);font-size:.85rem;margin-bottom:12px}
+.card{background:var(--cd);border:1px solid var(--bd);border-radius:16px;padding:14px;margin-bottom:12px;box-shadow:0 6px 18px #0005}
+button,input{font:inherit;border-radius:12px;border:1px solid var(--bd);padding:11px 14px;background:var(--cd2);color:var(--tx)}
+button{cursor:pointer;font-weight:700;background:var(--ac);color:#06210f;border:0}
+button:disabled{opacity:.35;cursor:not-allowed}
+button.sec{background:var(--cd2);color:var(--tx);border:1px solid var(--bd)}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}
+.mu{color:var(--mu);font-size:.85rem}.big{font-size:1.7rem;font-weight:800}
+.modos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.modo{padding:10px 6px;text-align:center;font-size:.85rem}
+.modo.on{outline:2px solid var(--ouro);background:#2b3b1c;color:var(--tx)}
+.modo b{display:block;font-size:1.3rem}
+.jog{display:flex;gap:10px;align-items:center;margin:6px 0;padding:6px;border-radius:12px;background:var(--cd2)}
+.jog img{width:46px;height:46px;border-radius:10px}
+.jog .nome{flex:1;min-width:0}
+.nota{min-width:40px;text-align:center;font-weight:800;border-radius:8px;padding:4px 0;background:var(--ac);color:#06210f}
+.lenda{border:1px solid var(--ouro)}.lenda .nota{background:var(--ouro)}
+.tag{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--bd);font-size:.72rem;margin-right:4px}
+.tag.ouro{background:var(--ouro);color:#3a2b00}
+.destaque{display:flex;gap:14px;align-items:center}.destaque img{width:96px;height:96px;border-radius:16px}
+.lista{max-height:320px;overflow-y:auto}
+.log{max-height:300px;overflow-y:auto;font-size:.9rem}
+.log>div{padding:2px 0}
+.gol{color:var(--ac);font-weight:700}.perde{color:var(--bad)}.faixa{color:var(--ouro);font-weight:800;margin:6px 0}
+table{width:100%;border-collapse:collapse}td,th{padding:5px;text-align:center;border-bottom:1px solid var(--bd)}td:first-child,th:first-child{text-align:left}
+</style>
+</head>
+<body>
+<h1>⚽ FutLobby</h1>
+<div class="sub">Monte seu time, dispute o título e decida nos pênaltis.</div>
+<div id="app" class="mu">Conectando…</div>
+
+<script>
+// se o módulo do Firebase nem carregar (bloqueio de rede ou de CSP), avisa depois de 8s
+setTimeout(()=>{const a=document.getElementById("app");
+ if(a&&a.textContent.trim()=="Conectando…")a.innerHTML='<div class="card"><h2>Ainda conectando…</h2><div class="mu">Se continuar assim: abra o arquivo pela sua hospedagem (Firebase Hosting, GitHub Pages, Netlify) e não dentro do Claude, confira a internet e se a URL e a chave do Supabase estão certas.</div></div>'},8000);
+</script>
+<script type="module">
+import {createClient} from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
+
+/* ===== Configuração do Supabase (Project Settings > API) ===== */
+const SUPABASE_URL="COLE_AQUI_A_PROJECT_URL";
+const SUPABASE_KEY="COLE_AQUI_A_CHAVE_ANON_PUBLIC";
+
+/* ===== Constantes do jogo ===== */
+const TEMPO_LEILAO=13000, TEMPO_EXTRA_LANCE=5000, TEMPO_PICK=20000, MS_POR_LANCE=900;
+const MODOS={
+  leilao:{icone:"🔨",nome:"Leilão",desc:"Dê lances com suas 100 moedas. Campeonato de pontos corridos."},
+  draft: {icone:"🔁",nome:"Draft",desc:"Escolhas em ordem de cobra, sem moedas. Pontos corridos."},
+  copa:  {icone:"🏆",nome:"Copa",desc:"Leilão + fase de grupos e mata-mata (semis e final)."}
+};
+
+/* ===== Jogadores ===== */
+const NOMES="Rafa Duarte,Caio Lemos,Davi Prado,Enzo Falcão,Igor Brandão,Theo Vasques,Léo Martins,Bruno Tavares,Mateus Rocha,Pedro Aragão,Nico Salazar,Gui Moreira,Hugo Batista,Lucas Ferraz,Otávio Lins,Yuri Campos,Dudu Ribeiro,Fael Cunha,Jonas Pires,Kauê Nobre,Samu Teles,Vitor Amaral,Diego Lacerda,Murilo Sá,Renan Peixoto,Xande Lobo,Zeca Franco,Bento Maia,Cauã Dias,Tomás Reis".split(",");
+// [nome, posição, nível] — craques já aposentados
+const LENDAS_DATA=[["Pelé","MEI",97],["Maradona","MEI",96],["Ronaldo Fenômeno","ATA",96],["Cruyff","ATA",95],["Zidane","MEI",95],["Beckenbauer","DEF",95],["Romário","ATA",94],["Ronaldinho Gaúcho","MEI",94],["Maldini","DEF",94],["Zico","MEI",93],["Cafu","DEF",92],["Roberto Carlos","DEF",92],["Yashin","GOL",95],["Buffon","GOL",94],["Taffarel","GOL",90]];
+
+// gerador pseudoaleatório com semente (todo mundo vê o mesmo sorteio)
+function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+
+function criaJogador(id,n,k,ov,i,lenda){
+  return {id,n,k,ov,i,lenda,
+    gk:k=="GOL"?ov:0,
+    a:k=="ATA"?ov:k=="MEI"?ov-8:ov-25,
+    d:k=="DEF"?ov:k=="MEI"?ov-8:ov-25};
+}
+const COMUNS=(()=>{const r=rng(7);
+  return NOMES.map((n,i)=>{const k=i<6?"GOL":["ATA","MEI","DEF"][(i-6)%3];return criaJogador("p"+i,n,k,55+Math.floor(r()*38),i,false)})})();
+const LENDAS=LENDAS_DATA.map(([n,k,ov],i)=>criaJogador("l"+i,n,k,ov,100+i,true));
+const TODOS=[...COMUNS,...LENDAS];
+
+/* ===== Avatar gerado em SVG ===== */
+const PELE=["#f1c9a5","#d9a273","#a56b43","#6b4226"],CABELO=["#1b1b1b","#5a3825","#c9a227","#8a2b1b"],CAMISA=["#e63946","#1d6fd1","#f4a300","#2a9d8f","#7b3fc4","#222"];
+function avatar(p){
+  const r=rng(p.i*13+3),pele=PELE[Math.floor(r()*4)],cab=p.lenda?"#cfcfcf":CABELO[Math.floor(r()*4)],cam=CAMISA[Math.floor(r()*6)],fundo=p.lenda?"#f2d46b":"#9bd3ae";
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="${fundo}"/><path d="M14 96c2-22 18-30 34-30s32 8 34 30z" fill="${cam}"/><rect x="40" y="54" width="16" height="14" fill="${pele}"/><ellipse cx="48" cy="38" rx="19" ry="22" fill="${pele}"/><path d="M29 36c0-20 38-20 38 0-6-9-32-9-38 0z" fill="${cab}"/><circle cx="41" cy="40" r="2.3" fill="#222"/><circle cx="55" cy="40" r="2.3" fill="#222"/><path d="M41 50q7 5 14 0" stroke="#222" stroke-width="2" fill="none"/></svg>`;
+  return "data:image/svg+xml;utf8,"+encodeURIComponent(svg);
+}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+/* ===== Estado ===== */
+let sb=null,conectado=false,uid,S=null,P={},B={},ultimaLinha=-1;
+let cfg={modo:"leilao",lendas:true}; // escolhas do anfitrião no lobby
+const $=document.getElementById("app");
+
+const jogador=id=>TODOS.find(p=>p.id==id)||(S.extra||[]).find(p=>p.id==id);
+const hostId=()=>Object.values(P).sort((a,b)=>a.at-b.at||(a.id<b.id?-1:1))[0]?.id;
+const souHost=()=>hostId()==uid;
+// tudo fica numa tabela só (kv): "state", "player:<id>" e "bid:<id>"
+const gravar=(key,value)=>sb.from("kv").upsert({key,value}).then(({error})=>{if(error)console.error(error)});
+const salvar=()=>gravar("state",S);
+const pool=()=>S.lendas?TODOS:COMUNS;
+const ordem=()=>{const r=rng(S.seed),a=pool().map(p=>p.id);for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+
+// vagas restantes do time: 1 goleiro + 4 na linha
+function vagas(t){const l=t.ids.map(jogador);return{gol:l.some(p=>p.k=="GOL")?0:1,linha:4-l.filter(p=>p.k!="GOL").length}}
+const cabe=(t,p)=>p.k=="GOL"?vagas(t).gol>0:vagas(t).linha>0;
+const completo=t=>t.ids.length>=5;
+const alguemQuer=p=>Object.values(S.teams).some(t=>cabe(t,p)&&(S.modo=="draft"||t.coins>=1));
+const donos=()=>new Set(Object.values(S.teams).flatMap(t=>t.ids));
+
+/* ===== Conexão ===== */
+function falha(e){
+  console.error(e);
+  $.innerHTML=`<div class="card"><h2>Não consegui ler o Supabase</h2><div class="mu">Erro: ${esc(e.code||e.message)}<br><br>
+  • relation "kv" does not exist → rode o SQL de configuração.<br>
+  • permission denied → confira as policies do SQL.<br>
+  • Invalid API key → confira a URL e a chave anon.</div></div>`;
+}
+async function init(){
+  try{uid=localStorage.fid||(localStorage.fid="u"+Math.random().toString(36).slice(2,9))}
+  catch(e){uid="u"+Math.random().toString(36).slice(2,9)}
+  if(SUPABASE_URL.startsWith("COLE")){$.textContent="Falta colar a URL e a chave do Supabase no arquivo.";return}
+  sb=createClient(SUPABASE_URL,SUPABASE_KEY);conectado=true;
+  const aplicar=row=>{
+    const k=row.key,v=row.value;
+    if(k=="state"){if(!(S&&souHost()))S=v}
+    else if(k.startsWith("player:"))P[v.id]=v;
+    else if(k.startsWith("bid:"))B[v.id]=v;
+  };
+  const {data,error}=await sb.from("kv").select("*");
+  if(error)return falha(error);
+  data.forEach(aplicar);desenhar();processarAcoes();
+  // tempo real: toda mudança na tabela chega aqui
+  sb.channel("futlobby").on("postgres_changes",{event:"*",schema:"public",table:"kv"},p=>{
+    if(!p.new||!p.new.key)return;aplicar(p.new);desenhar();processarAcoes();
+  }).subscribe();
+  setInterval(relogio,400);
+}
+
+/* ===== Ações do jogador ===== */
+function entrar(){const n=document.getElementById("nm").value.trim().slice(0,16);if(!n)return;gravar("player:"+uid,{id:uid,name:n,at:Date.now()})}
+function escolherModo(m){cfg.modo=m;desenhar()}
+function alternarLendas(){cfg.lendas=!cfg.lendas;desenhar()}
+function dar(inc){const t=S.teams[uid],a=S.price+inc;if(!t||a>t.coins)return;gravar("bid:"+uid,{id:uid,g:S.seed,i:S.idx,amt:a})}
+function escolher(id){gravar("bid:"+uid,{id:uid,g:S.seed,i:S.pos,pick:id})}
+function novoJogo(){S={phase:"lobby",seed:0};salvar();desenhar()}
+
+/* ===== Início ===== */
+function comecar(){
+  const ids=Object.keys(P);if(ids.length<2||ids.length>6)return;
+  const seed=Math.floor(Math.random()*1e9),r=rng(seed);
+  S={phase:cfg.modo=="draft"?"draft":"auction",modo:cfg.modo,lendas:cfg.lendas,seed,idx:0,pos:0,price:0,leader:null,
+     endsAt:Date.now()+(cfg.modo=="draft"?TEMPO_PICK:TEMPO_LEILAO),teams:{},names:{},unsold:[],extra:[]};
+  ids.forEach(i=>{S.teams[i]={coins:100,ids:[]};S.names[i]=P[i].name});
+  if(S.modo=="draft"){
+    const emb=[...ids].sort(()=>r()-.5);S.seq=[];
+    for(let rd=0;rd<5;rd++)S.seq.push(...(rd%2?[...emb].reverse():emb)); // draft em cobra
+  }else proximoLeilao(true);
+  salvar();desenhar();
+}
+
+/* ===== Leilão (só o anfitrião processa) ===== */
+function proximoLeilao(primeiro){
+  const o=ordem();if(!primeiro)S.idx++;
+  while(S.idx<o.length&&!alguemQuer(jogador(o[S.idx]))){S.unsold.push(o[S.idx]);S.idx++}
+  if(S.idx>=o.length||Object.values(S.teams).every(completo)){
+    for(let i=S.idx;i<o.length;i++)S.unsold.push(o[i]);
+    S.idx=o.length;sortearSobras();
+  }else{S.price=0;S.leader=null;S.endsAt=Date.now()+TEMPO_LEILAO}
+}
+function fecharLance(){
+  const id=ordem()[S.idx];
+  if(S.leader){const t=S.teams[S.leader];t.coins-=S.price;t.ids.push(id)}else S.unsold.push(id);
+  proximoLeilao();salvar();desenhar();
+}
+
+/* ===== Draft ===== */
+function darPick(u,id){
+  S.teams[u].ids.push(id);S.pos++;
+  if(S.pos>=S.seq.length){const d=donos();S.unsold=pool().map(p=>p.id).filter(x=>!d.has(x));sortearSobras()}
+  else S.endsAt=Date.now()+TEMPO_PICK;
+  salvar();desenhar();
+}
+function pickAutomatico(){
+  const u=S.seq[S.pos],d=donos();
+  const m=pool().filter(p=>!d.has(p.id)&&cabe(S.teams[u],p)).sort((a,b)=>b.ov-a.ov)[0];
+  if(m)darPick(u,m.id);
+}
+
+// lances e picks chegam pela coleção "bids"; o anfitrião valida
+function processarAcoes(){
+  if(!S||!souHost())return;let mudou=false;
+  if(S.phase=="auction"){
+    const p=jogador(ordem()[S.idx]);
+    Object.values(B).forEach(b=>{const t=S.teams[b.id];
+      if(t&&b.g==S.seed&&b.i==S.idx&&b.amt>S.price&&b.amt<=t.coins&&cabe(t,p)){
+        S.price=b.amt;S.leader=b.id;S.endsAt=Math.max(S.endsAt,Date.now()+TEMPO_EXTRA_LANCE);mudou=true}});
+  }else if(S.phase=="draft"){
+    const u=S.seq[S.pos],b=B[u];
+    if(b&&b.g==S.seed&&b.i==S.pos&&b.pick&&!donos().has(b.pick)){
+      const p=jogador(b.pick);if(p&&cabe(S.teams[u],p)){darPick(u,b.pick);return}}
+  }
+  if(mudou){salvar();desenhar()}
+}
+
+/* ===== Sorteio das sobras ===== */
+function sortearSobras(){
+  const r=Math.random;S.phase="draw";S.drawn={};let f=0;
+  Object.keys(S.teams).forEach(u=>{
+    const t=S.teams[u];S.drawn[u]=[];
+    while(!completo(t)){
+      const precisaGol=vagas(t).gol>0;
+      const c=S.unsold.filter(i=>{const p=jogador(i);return precisaGol?p.k=="GOL":p.k!="GOL"});
+      let id;
+      if(c.length){id=c[Math.floor(r()*c.length)];S.unsold=S.unsold.filter(x=>x!=id)}
+      else{ // acabaram os jogadores: cria um reserva
+        id="f"+(f++)+u;
+        S.extra.push({id,n:"Reserva "+f,k:precisaGol?"GOL":"MEI",ov:45,gk:precisaGol?45:0,a:40,d:40,i:90+f});
+      }
+      t.ids.push(id);S.drawn[u].push(id);
+    }
+  });
+  const sorteou=Object.values(S.drawn).some(l=>l.length);
+  S.dEnd=Date.now()+(sorteou?7000:2000);
+}
+
+/* ===== Relógio (roda a cada 400ms em todos os aparelhos) ===== */
+function relogio(){
+  if(!S)return;const agora=Date.now();
+  if(souHost()){
+    if(S.phase=="auction"&&agora>S.endsAt)fecharLance();
+    else if(S.phase=="draft"&&agora>S.endsAt)pickAutomatico();
+    else if(S.phase=="draw"&&agora>S.dEnd)simularTorneio();
+  }
+  if(S.phase=="auction"||S.phase=="draft"){const e=document.getElementById("tm");if(e)e.textContent=Math.max(0,Math.ceil((S.endsAt-agora)/1000))+"s"}
+  if(S.phase=="match"){const k=Math.min(S.rows.length,Math.floor((agora-S.mStart)/MS_POR_LANCE)+1);if(k!=ultimaLinha){ultimaLinha=k;desenhar()}}
+}
+
+/* ===== Simulação das partidas ===== */
+function forca(u){
+  const l=S.teams[u].ids.map(jogador),linha=l.filter(p=>p.k!="GOL"),gol=l.find(p=>p.k=="GOL");
+  const media=f=>linha.reduce((s,p)=>s+f(p),0)/linha.length;
+  return{linha,gol,atk:media(p=>p.a),def:(media(p=>p.d)+gol.gk)/2};
+}
+function sorteiaAtacante(linha,r){ // quem chuta: quanto maior o ataque, mais chances
+  const pesos=linha.map(p=>p.a);let z=r()*pesos.reduce((a,b)=>a+b,0);
+  for(let j=0;j<linha.length;j++){z-=pesos[j];if(z<=0)return linha[j]}
+  return linha[0];
+}
+
+// disputa de pênaltis: 5 cobranças cada, depois morte súbita
+function penaltis(rows,r,A,B,F){
+  const gols={[A]:0,[B]:0},cobr={[A]:0,[B]:0};
+  const decidido=()=>{
+    if(Math.max(cobr[A],cobr[B])<=5)return gols[A]>gols[B]+(5-cobr[B])||gols[B]>gols[A]+(5-cobr[A]);
+    return cobr[A]==cobr[B]&&gols[A]!=gols[B];
+  };
+  rows.push({t:"b",x:"🥅 Disputa de pênaltis!"});
+  for(let n=0;n<40;n++){
+    for(const u of [A,B]){
+      const rival=u==A?B:A,bat=F[u].linha[n%F[u].linha.length],goleiro=F[rival].gol;
+      const chance=Math.max(.5,Math.min(.92,.76+(bat.ov-goleiro.gk)/250));
+      const ok=r()<chance;cobr[u]++;if(ok)gols[u]++;
+      rows.push({t:"p",ok,x:ok?`${bat.n} (${S.names[u]}) converte!`:`${bat.n} (${S.names[u]}) perde! ${goleiro.n} defende.`,s:[gols[A],gols[B]]});
+      if(decidido())return gols;
+    }
+  }
+  return gols;
+}
+
+// uma partida completa: 90 min → (empate) prorrogação → (empate) pênaltis
+function jogar(rows,r,A,B,titulo){
+  const F={[A]:forca(A),[B]:forca(B)},placar={[A]:0,[B]:0};
+  const atual=()=>[placar[A],placar[B]];
+  rows.push({t:"h",x:`${titulo?titulo+" · ":""}${S.names[A]} × ${S.names[B]}`});
+  const lances=(n,ini,dur)=>{
+    for(let k=0;k<n;k++){
+      const at=k%2?B:A,df=at==A?B:A,atq=F[at],dfs=F[df];
+      const min=ini+Math.floor(k*dur/n)+Math.floor(r()*3);
+      const chance=Math.max(.05,Math.min(.6,.2+(atq.atk-dfs.def)/80+(r()-.5)*.12));
+      const chutador=sorteiaAtacante(atq.linha,r);
+      if(r()<chance){placar[at]++;rows.push({t:"e",m:min,g:1,x:`GOL de ${chutador.n} (${S.names[at]})!`,s:atual()})}
+      else if(r()<.6)rows.push({t:"e",m:min,x:`${chutador.n} chuta e ${dfs.gol.n} defende.`,s:atual()});
+    }
+  };
+  lances(12,3,84);
+  let obs="",vencedor=null;
+  if(placar[A]==placar[B]){
+    rows.push({t:"b",x:"⏱️ Empate no tempo normal! Prorrogação (2 × 15 min)"});
+    lances(4,91,28);obs="Decidido na prorrogação";
+    if(placar[A]==placar[B]){
+      const g=penaltis(rows,r,A,B,F);
+      vencedor=g[A]>g[B]?A:B;obs=`Decidido nos pênaltis (${g[A]}–${g[B]})`;
+    }
+  }
+  if(!vencedor)vencedor=placar[A]>placar[B]?A:B;
+  rows.push({t:"f",x:obs,s:atual(),w:vencedor});
+  return{ga:placar[A],gb:placar[B],vencedor};
+}
+
+const classificar=(T)=>Object.keys(T).sort((a,b)=>T[b].pts-T[a].pts||(T[b].gf-T[b].gs)-(T[a].gf-T[a].gs)||T[b].gf-T[a].gf);
+
+function simularTorneio(){
+  const r=rng(S.seed+1),U=Object.keys(S.teams),rows=[],T={};
+  U.forEach(u=>T[u]={pts:0,gf:0,gs:0});
+  const copa=S.modo=="copa";
+  // fase de pontos corridos (grupo único)
+  if(copa)rows.push({t:"b",x:"🏆 COPA FUTLOBBY · Fase de grupos"});
+  for(let x=0;x<U.length;x++)for(let y=x+1;y<U.length;y++){
+    const m=jogar(rows,r,U[x],U[y],copa?"Grupo":"");
+    T[U[x]].gf+=m.ga;T[U[x]].gs+=m.gb;T[U[y]].gf+=m.gb;T[U[y]].gs+=m.ga;
+    T[m.vencedor].pts+=3;
+  }
+  let campeao=classificar(T)[0];
+  // mata-mata da copa
+  if(copa&&U.length>2){
+    const c=classificar(T);let finalistas;
+    if(c.length>=4){
+      rows.push({t:"b",x:"⚔️ Mata-mata · Semifinais"});
+      finalistas=[jogar(rows,r,c[0],c[3],"Semifinal").vencedor,jogar(rows,r,c[1],c[2],"Semifinal").vencedor];
+    }else finalistas=[c[0],c[1]];
+    rows.push({t:"b",x:"🏟️ A GRANDE FINAL"});
+    campeao=jogar(rows,r,finalistas[0],finalistas[1],"Final").vencedor;
+  }
+  S.rows=rows;S.T=T;S.campeao=campeao;S.phase="match";S.mStart=Date.now();
+  salvar();desenhar();
+}
+
+/* ===== Telas ===== */
+function cartaJogador(p){
+  return`<div class="jog ${p.lenda?"lenda":""}"><img src="${avatar(p)}" alt=""><div class="nome"><b>${esc(p.n)}</b><div><span class="tag">${p.k}</span>${p.lenda?'<span class="tag ouro">LENDA</span>':""}</div></div><div class="nota">${p.ov}</div></div>`;
+}
+function elencos(){
+  return Object.keys(S.teams).map(u=>{
+    const t=S.teams[u],moedas=S.modo=="draft"?"":` · 🪙 ${t.coins}`;
+    return`<div class="card"><h2>${esc(S.names[u])}${u==uid?" (você)":""}${moedas}</h2>${t.ids.map(i=>cartaJogador(jogador(i))).join("")||'<span class="mu">Sem jogadores ainda</span>'}<div class="mu">${t.ids.length}/5 jogadores</div></div>`;
+  }).join("");
+}
+
+function telaLobby(){
+  const lista=Object.values(P),eu=P[uid],host=souHost();
+  const botoesModo=Object.entries(MODOS).map(([k,m])=>`<button class="sec modo ${cfg.modo==k?"on":""}" ${host?`onclick="escolherModo('${k}')"`:"disabled"}><b>${m.icone}</b>${m.nome}</button>`).join("");
+  $.innerHTML=`<div class="card"><h2>Sala de espera</h2>
+    <div class="mu">Times de 5 (4 na linha + 1 goleiro). De 2 a 6 jogadores. Empates vão para prorrogação e pênaltis.</div>
+    ${eu?"":`<div class="row" style="margin-top:10px"><input id="nm" placeholder="Seu apelido" maxlength="16"><button onclick="entrar()">Entrar</button></div>`}</div>
+  ${eu?`<div class="card"><h2>Modo de jogo</h2><div class="modos">${botoesModo}</div>
+    <div class="mu">${MODOS[cfg.modo].desc}</div>
+    <div style="margin-top:10px"><button class="sec" style="width:100%" ${host?'onclick="alternarLendas()"':"disabled"}>${cfg.lendas?"✅":"⬜"} Incluir lendas aposentadas (${LENDAS.length})</button></div>
+    ${host?"":'<div class="mu" style="margin-top:6px">Só o 👑 escolhe o modo.</div>'}</div>`:""}
+  <div class="card"><h2>Jogadores (${lista.length})</h2>${lista.map(p=>`<div>${esc(p.name)}${p.id==hostId()?" 👑":""}</div>`).join("")||'<span class="mu">Ninguém ainda</span>'}
+    ${eu&&host?`<button style="width:100%;margin-top:10px" onclick="comecar()" ${lista.length<2||lista.length>6?"disabled":""}>Começar ${MODOS[cfg.modo].nome}</button>`:eu?'<div class="mu" style="margin-top:8px">Aguardando o 👑 iniciar…</div>':""}</div>`;
+}
+
+function telaLeilao(){
+  const o=ordem(),p=jogador(o[S.idx]),t=S.teams[uid],ok=t&&cabe(t,p),lider=S.leader?S.names[S.leader]:"ninguém";
+  $.innerHTML=`<div class="card"><div class="mu">${MODOS[S.modo].icone} ${MODOS[S.modo].nome} · Jogador ${S.idx+1} de ${o.length}</div>
+    <div class="destaque"><img src="${avatar(p)}" alt=""><div><div class="big">${esc(p.n)}</div><span class="tag">${p.k}</span><span class="tag">Nível ${p.ov}</span>${p.lenda?'<span class="tag ouro">LENDA</span>':""}
+    <div class="mu">Ataque ${Math.max(p.a,0)} · Defesa ${Math.max(p.d,0)}${p.k=="GOL"?" · Goleiro "+p.gk:""}</div></div></div>
+    <div class="row" style="margin-top:12px"><div><div class="mu">Lance atual</div><div class="big">🪙 ${S.price}</div><div class="mu">${esc(lider)}${S.leader==uid?" (você)":""}</div></div>
+    <div style="text-align:right"><div class="mu">Tempo</div><div class="big" id="tm">…</div></div></div>
+    ${t?`<div class="row" style="margin-top:10px">${[1,5,10].map(n=>`<button onclick="dar(${n})" ${!ok||S.leader==uid||S.price+n>t.coins?"disabled":""}>+${n}</button>`).join("")}</div>
+    <div class="mu" style="margin-top:6px">Seu saldo: 🪙 ${t.coins}${ok?"":" · seu time não precisa dessa posição"}</div>`:'<div class="mu">Você está assistindo.</div>'}</div>${elencos()}`;
+}
+
+function telaDraft(){
+  const vez=S.seq[S.pos],minhaVez=vez==uid,d=donos(),t=S.teams[uid];
+  const livres=pool().filter(p=>!d.has(p.id)).sort((a,b)=>b.ov-a.ov);
+  $.innerHTML=`<div class="card"><div class="mu">🔁 Draft · escolha ${S.pos+1} de ${S.seq.length}</div>
+    <div class="row"><div><div class="mu">Na vez</div><div class="big">${esc(S.names[vez])}${minhaVez?" (você)":""}</div></div>
+    <div style="text-align:right"><div class="mu">Tempo</div><div class="big" id="tm">…</div></div></div></div>
+  <div class="card"><h2>Jogadores disponíveis</h2><div class="lista">${livres.map(p=>{
+    const pode=minhaVez&&t&&cabe(t,p);
+    return`<div class="jog ${p.lenda?"lenda":""}"><img src="${avatar(p)}" alt=""><div class="nome"><b>${esc(p.n)}</b><div><span class="tag">${p.k}</span>${p.lenda?'<span class="tag ouro">LENDA</span>':""}</div></div><div class="nota">${p.ov}</div><button style="flex:0" onclick="escolher('${p.id}')" ${pode?"":"disabled"}>Pegar</button></div>`}).join("")}</div></div>${elencos()}`;
+}
+
+function telaSorteio(){
+  $.innerHTML=`<div class="card"><h2>🎲 Sorteio das sobras</h2><div class="mu">Quem não completou o time recebe jogadores sem lance, sem gastar moedas.</div></div>`
+   +Object.keys(S.drawn).map(u=>`<div class="card"><b>${esc(S.names[u])}</b>${S.drawn[u].length?S.drawn[u].map(i=>cartaJogador(jogador(i))).join(""):'<div class="mu">Time já completo</div>'}</div>`).join("")
+   +'<div class="mu">O torneio começa já…</div>';
+}
+
+function linhaPartida(r){
+  if(r.t=="h")return`<div style="margin-top:10px"><b>${esc(r.x)}</b></div>`;
+  if(r.t=="b")return`<div class="faixa">${esc(r.x)}</div>`;
+  if(r.t=="e")return`<div class="${r.g?"gol":""}">${r.m}' ${esc(r.x)} <span class="mu">${r.s[0]}–${r.s[1]}</span></div>`;
+  if(r.t=="p")return`<div class="${r.ok?"gol":"perde"}">${esc(r.x)} <span class="mu">${r.s[0]}–${r.s[1]}</span></div>`;
+  return`<div><b>Fim: ${r.s[0]}–${r.s[1]}</b> ${esc(r.x)}</div>`;
+}
+
+function telaPartida(){
+  const k=Math.min(S.rows.length,Math.floor((Date.now()-S.mStart)/MS_POR_LANCE)+1),acabou=k>=S.rows.length;
+  let tabela="";
+  if(acabou){
+    const T=S.T,u=classificar(T);
+    tabela=`<div class="card"><h2>🏆 Campeão: ${esc(S.names[S.campeao])}</h2>
+      <table><tr><th>Time</th><th>Pts</th><th>GP</th><th>GC</th></tr>${u.map(i=>`<tr><td>${esc(S.names[i])}</td><td>${T[i].pts}</td><td>${T[i].gf}</td><td>${T[i].gs}</td></tr>`).join("")}</table>
+      ${souHost()?'<button style="width:100%;margin-top:10px" onclick="novoJogo()">Novo jogo</button>':""}</div>`;
+  }
+  $.innerHTML=`<div class="card"><h2>🏟️ ${MODOS[S.modo].nome}</h2><div class="log">${S.rows.slice(0,k).map(linhaPartida).join("")}</div></div>${tabela}`;
+  const log=$.querySelector(".log");if(log)log.scrollTop=log.scrollHeight;
+}
+
+function desenhar(){
+  if(!conectado)return;
+  if(!S||S.phase=="lobby")return telaLobby();
+  ({auction:telaLeilao,draft:telaDraft,draw:telaSorteio,match:telaPartida})[S.phase]();
+}
+
+Object.assign(window,{entrar,comecar,dar,escolher,novoJogo,escolherModo,alternarLendas});
+init();
+</script>
+</body>
+</html>
